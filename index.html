@@ -48,6 +48,9 @@ textarea{resize:vertical}
 .ix{min-width:26px;text-align:center;background:var(--pri);color:#fff;border-radius:4px;font-size:11px;font-weight:bold;padding:2px 0}
 .num{font-weight:bold;min-width:56px}
 .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub);font-size:13px}
+.cr.gap{opacity:.75}
+.cr.gap .ix{background:#9e9e9e}
+.cr.gap .nm{font-style:italic}
 .cr.multi{align-items:flex-start}
 .cs{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}
 .cd{display:flex;gap:8px;align-items:center;padding:3px 6px;border-radius:5px;border:2px solid transparent}
@@ -84,6 +87,8 @@ textarea{resize:vertical}
 
 <div class="wrap">
   <div class="tab on" id="t0">
+    <div class="lbl">グループ</div>
+    <div id="grpBtns" class="chips"></div>
     <div class="lbl">配列番号（タップで絞り込み）</div>
     <div id="seqBtns" class="chips seqb"></div>
     <div class="lbl" style="margin-top:10px">カード検索（全体）</div>
@@ -93,6 +98,8 @@ textarea{resize:vertical}
     <div id="seqList"></div>
   </div>
   <div class="tab" id="t1">
+    <div class="lbl">シリーズ</div>
+    <div id="cardSer" class="chips"></div>
     <input id="cq" placeholder="番号・名前で検索" oninput="renderCards()">
     <button class="btn" style="width:100%;margin-top:10px" onclick="openCard()">＋ カードを1枚追加</button>
     <div class="box">
@@ -107,11 +114,14 @@ textarea{resize:vertical}
 <div class="modal" id="sm"><div class="mc">
   <h3 style="color:var(--pri);margin-bottom:10px">配列の登録・編集</h3>
   <input type="hidden" id="sid">
+  <div style="font-size:12px">グループ（E1・E2など）</div>
+  <input id="sgroup" placeholder="E1" autocomplete="off">
+  <div id="grpPick" class="chips"></div>
   <div style="font-size:12px">配列の名称・番号（自由入力）</div>
   <input id="stitle" placeholder="配列【1】" autocomplete="off">
   <div style="font-size:12px">メモ（任意）</div>
   <textarea id="smemo" rows="2" style="margin-bottom:8px"></textarea>
-  <div style="font-size:12px;color:var(--sub);margin-bottom:4px">各パターンにカード番号をスペースか改行区切りで入力。同じ位置に複数カードは「/」でつなぎます（例: E1-58/E1-59）。未登録の番号は自動でカード登録されます。</div>
+  <div style="font-size:12px;color:var(--sub);margin-bottom:4px">カード番号はスペースか改行区切りで入力。「開始位置」から順に数えます。離れた範囲は「@80」のように書くと、そこから80枚目として続けられます（例: @13 E1-13 E1-14 @80 E1-80）。同じ位置に複数カードは「/」でつなぎます（例: E1-58/E1-59）。未登録の番号は自動でカード登録されます。</div>
   <div id="pats"></div>
   <button class="btn g sm" onclick="addPat()">＋ パターン追加</button>
   <div class="row" style="margin-top:14px"><button class="btn g" style="flex:1" onclick="closeSeq()">キャンセル</button><button class="btn" style="flex:1" onclick="saveSeq()">保存</button></div>
@@ -133,10 +143,13 @@ textarea{resize:vertical}
 </div></div>
 <div class="toast" id="toast"></div>
 <script>
-// seqs:[{id,title,memo,pats:[{name,nums:["E1-01","E1-58|E1-59"],total}]}]  ※「|」は同じ位置の複数カード
+// seqs:[{id,group,title,memo,pats:[{name,nums:["E1-01","","E1-58|E1-59"],total}]}]
+// ※「|」は同じ位置の複数カード、「""」は未入力の位置（配列の添字＝位置-1）
 let db={cards:[],seqs:[],marks:{}};
 let editPats=[],tt=null;
+let selGroup=null;  // 表示中のグループ（null＝すべて、''＝未分類）
 let selSeq=[];      // 絞り込み中の配列ID（空＝すべて）
+let cardSer='';     // カードタブのシリーズ絞り込み
 let inOpen={};      // 配列内検索を開いているか
 const newCur=()=>({series:'',pr:false,st:false,plain:true,num:''});
 const newQ=()=>({steps:[],cur:newCur()});
@@ -148,13 +161,52 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const norm=s=>String(s||'').normalize('NFKC').trim().toUpperCase();
 const toks=s=>norm(s).split(/[\s,、]+/).filter(Boolean);
-// 位置の入力：スペース区切り＝位置、「/」「+」「|」＝同じ位置に複数カード
-const posToks=s=>toks(s).map(t=>t.split(/[|\/+]/).filter(Boolean).join('|')).filter(Boolean);
 const nameOf=n=>{const c=db.cards.find(c=>c.n===n);return c?c.name:''};
-const INFO='配列番号はボタンで絞り込み。シリーズ・種類はボタン、番号は「17 28 19」のようにスペース区切り。種類は初期状態が「記号なし」（30だけ）。⭐やPR付きも見たいときは「すべて」。カードを長押しで、その場所だけ紫枠。';
+const INFO='グループ→配列番号の順にボタンで絞り込み。シリーズ・種類はボタン、番号は「17 28 19」のようにスペース区切り。種類は初期状態が「記号なし」（30だけ）。⭐やPR付きも見たいときは「すべて」。カードを長押しで、その場所だけ紫枠。';
 
+function filled(p){return p.nums.filter(Boolean).length}
 function totalOf(p){const t=parseInt(p.total,10);return t>0?t:100}
-function cnt(p){return p.nums.length+'/'+totalOf(p)+'枚'}
+function cnt(p){return filled(p)+'/'+totalOf(p)+'枚'}
+
+// ---- 入力の読み取り：開始位置から数え、「@80」でその位置に移動 ----
+function parseCards(txt,start){
+  let cur=Math.min(9998,Math.max(0,(parseInt(start,10)||1)-1));
+  const nums=[];
+  norm(txt).split(/[\s,、]+/).filter(Boolean).forEach(t=>{
+    const m=t.match(/^@(\d+)$/);
+    if(m){cur=Math.min(9998,Math.max(0,parseInt(m[1],10)-1));return}
+    const pos=t.split(/[|\/+]/).filter(Boolean).join('|');
+    if(!pos)return;
+    while(nums.length<cur)nums.push('');
+    nums[cur]=pos;cur++;
+  });
+  return nums;
+}
+// 編集画面用：開始位置と、途中の飛びを「@N」で表した文字列
+function serial(nums){
+  const f=nums.findIndex(x=>x!=='');
+  if(f<0)return{start:1,txt:''};
+  const out=[];let gap=false;
+  for(let i=f;i<nums.length;i++){
+    if(nums[i]===''){gap=true;continue}
+    if(gap){out.push('@'+(i+1));gap=false}
+    out.push(nums[i].replace(/\|/g,'/'));
+  }
+  return{start:f+1,txt:out.join(' ')};
+}
+// 共有用：先頭の飛びも「@N」で表す（1枚目から続くなら従来と同じ形）
+function shareText(nums){
+  const f=nums.findIndex(x=>x!=='');
+  if(f<0)return '';
+  const out=[];if(f>0)out.push('@'+(f+1));
+  let gap=false;
+  for(let i=f;i<nums.length;i++){
+    if(nums[i]===''){gap=true;continue}
+    if(gap){out.push('@'+(i+1));gap=false}
+    out.push(nums[i]);
+  }
+  return out.join(' ');
+}
 
 // ---- カード番号を分解（E1-30PR → シリーズE1 / 番号30 / PR。30R のような他の文字は extra） ----
 const SUF=/(PR|[\u2B50\u2605\u2606]\uFE0F?)+$/u;
@@ -170,7 +222,28 @@ function parse(n){
   return{series,num,pr:/PR/.test(n),st:/[\u2B50\u2605\u2606]/u.test(n),extra};
 }
 
-// ---- 検索条件（位置内のどれか1枚に当たればOK） ----
+// ---- グループ（E1・E2など） ----
+function autoGroup(s){
+  const c={};
+  s.pats.forEach(p=>p.nums.forEach(pos=>{if(pos)pos.split('|').forEach(n=>{const r=parse(n).series;if(r)c[r]=(c[r]||0)+1})}));
+  let b='',m=0;for(const k in c)if(c[k]>m){m=c[k];b=k}
+  return b;
+}
+const grpOf=s=>s.group||'';
+const grpLabel=g=>g||'未分類';
+function allGroups(){
+  const set={};db.seqs.forEach(s=>{set[grpOf(s)]=1});
+  return Object.keys(set).sort((a,b)=>a.localeCompare(b,'ja',{numeric:true}));
+}
+const visible=s=>selGroup===null||grpOf(s)===selGroup;
+function idxInGroup(s){return db.seqs.filter(x=>grpOf(x)===grpOf(s)).indexOf(s)+1}
+function dispTitle(s){
+  const t=s.title||('配列'+idxInGroup(s));
+  const g=grpOf(s);
+  return (g&&!norm(t).includes(norm(g)))?g+' '+t:t;
+}
+
+// ---- 検索条件（位置内のどれか1枚に当たればOK。未入力の位置は当たらない） ----
 const curEmpty=c=>!c.series&&!c.pr&&!c.st&&!c.num;
 function stepLabel(s){
   if(s.exact)return s.exact;
@@ -181,7 +254,7 @@ function stepLabel(s){
 function matchOne(n,s,partial){
   const c=parse(n);
   if(s.series&&c.series!==s.series)return false;
-  if(s.plain&&(c.pr||c.st||c.extra))return false;   // 記号なし：PR・⭐・その他の文字が付いたものを除く
+  if(s.plain&&(c.pr||c.st||c.extra))return false;
   if(s.pr&&!c.pr)return false;
   if(s.st&&!c.st)return false;
   if(s.num){
@@ -195,6 +268,7 @@ function matchOne(n,s,partial){
   return true;
 }
 function stepMatch(pos,s,partial){
+  if(!pos)return false;
   const cs=pos.split('|');
   if(s.exact)return cs.includes(s.exact);
   return cs.some(c=>matchOne(c,s,partial));
@@ -206,8 +280,9 @@ function qSteps(q){
 }
 function allSeries(seq){
   const set={};
-  const add=pos=>pos.split('|').forEach(n=>{const s=parse(n).series;if(s)set[s]=1});
+  const add=pos=>{if(pos)pos.split('|').forEach(n=>{const s=parse(n).series;if(s)set[s]=1})};
   if(seq)seq.pats.forEach(p=>p.nums.forEach(add));
+  else if(selGroup!==null)db.seqs.filter(visible).forEach(s=>s.pats.forEach(p=>p.nums.forEach(add)));
   else db.cards.forEach(c=>{const s=parse(c.n).series;if(s)set[s]=1});
   return Object.keys(set).sort((a,b)=>a.localeCompare(b,'ja',{numeric:true}));
 }
@@ -284,6 +359,7 @@ function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';cle
 function save(){try{localStorage.setItem('aikatsu_db2',JSON.stringify(db))}catch(e){toast('保存に失敗しました')}}
 
 function load(){
+  let ok=false;
   try{
     const d=JSON.parse(localStorage.getItem('aikatsu_db2'));
     if(d&&d.cards){
@@ -291,18 +367,23 @@ function load(){
       if(!db.marks)db.marks={};
       if(!db.seqs)db.seqs=[];
       Object.keys(db.marks).forEach(k=>{if(k.indexOf(':')<0)delete db.marks[k]});
-      return;
+      ok=true;
     }
   }catch(e){}
-  try{
-    const o=JSON.parse(localStorage.getItem('aikatsu_db'));
-    if(o&&o.cards){
-      const m={};o.cards.forEach(c=>{m[c.id]=norm(c.number)});
-      db.cards=o.cards.map(c=>({n:norm(c.number),name:c.name||''}));
-      db.seqs=(o.sequences||[]).map(s=>({id:s.id,memo:s.memo||'',pats:s.patterns.map(p=>({name:p.name,nums:p.cardIds.map(i=>m[i]).filter(Boolean)}))}));
-      save();
-    }
-  }catch(e){}
+  if(!ok){
+    try{
+      const o=JSON.parse(localStorage.getItem('aikatsu_db'));
+      if(o&&o.cards){
+        const m={};o.cards.forEach(c=>{m[c.id]=norm(c.number)});
+        db.cards=o.cards.map(c=>({n:norm(c.number),name:c.name||''}));
+        db.seqs=(o.sequences||[]).map(s=>({id:s.id,memo:s.memo||'',pats:s.patterns.map(p=>({name:p.name,nums:p.cardIds.map(i=>m[i]).filter(Boolean)}))}));
+      }
+    }catch(e){}
+  }
+  // グループが未設定の配列は、中のカードのシリーズから自動で割り振る
+  let ch=false;
+  db.seqs.forEach(s=>{if(s.group===undefined){s.group=autoGroup(s);ch=true}});
+  if(ch)save();
 }
 
 // ---- 圧縮 ----
@@ -328,14 +409,15 @@ async function share(){
     const data={v:4,c:Object.entries(names),s:db.seqs.map(s=>{
       const row=[s.memo,s.pats.map((p,pi)=>{
         const ms=[];
-        p.nums.forEach((n,i)=>{if(db.marks[s.id+':'+pi+':'+i]===n)ms.push(i)});
+        p.nums.forEach((n,i)=>{if(n&&db.marks[s.id+':'+pi+':'+i]===n)ms.push(i)});
         const tot=totalOf(p);
-        const r=[p.name,p.nums.join(' ')];
+        const r=[p.name,shareText(p.nums)];
         if(ms.length||tot!==100)r.push(ms);
         if(tot!==100)r.push(tot);
         return r;
       })];
-      if(s.title)row.push(s.title);
+      if(s.title||s.group)row.push(s.title||'');
+      if(s.group)row.push(s.group);
       return row;
     })};
     url=location.href.split(/[?#]/)[0]+'?s='+await pack(JSON.stringify(data));
@@ -363,15 +445,18 @@ async function initShared(){
     (o.c||[]).forEach(r=>add(r[0],String(r[1]||'')));
     const seqs=(o.s||[]).map((r,i)=>{
       const id='s'+Date.now()+i;
-      return{id,title:String(r[2]||''),memo:String(r[0]||''),pats:(r[1]||[]).map((p,pi)=>{
-        const nums=posToks(p[1]||'');
+      return{id,title:String(r[2]||''),group:(r[3]!==undefined?String(r[3]):undefined),memo:String(r[0]||''),pats:(r[1]||[]).map((p,pi)=>{
+        const nums=parseCards(p[1]||'',1);
         (Array.isArray(p[2])?p[2]:[]).forEach(x=>{if(Number.isInteger(x)&&nums[x])marks[id+':'+pi+':'+x]=nums[x]});
         const tot=parseInt(p[3],10);
         return{name:String(p[0]||''),nums,total:(tot>0&&tot<=9999)?tot:100};
       })};
     });
-    seqs.forEach(s=>s.pats.forEach(p=>p.nums.forEach(pos=>pos.split('|').forEach(n=>add(n,'')))));
-    const ok=()=>{db={cards,seqs,marks};selSeq=[];inQ={};save();renderSeq();renderCards();toast('共有データを読み込みました')};
+    seqs.forEach(s=>{
+      s.pats.forEach(p=>p.nums.forEach(pos=>{if(pos)pos.split('|').forEach(n=>add(n,''))}));
+      if(s.group===undefined)s.group=autoGroup(s);
+    });
+    const ok=()=>{db={cards,seqs,marks};selGroup=null;selSeq=[];inQ={};save();renderSeq();renderCards();toast('共有データを読み込みました')};
     if(db.cards.length||db.seqs.length){ask('この端末のデータが共有データで置き換わります。よろしいですか？',ok,'読み込む')}else ok();
   }catch(e){toast('共有データの読み込みに失敗しました')}
 }
@@ -389,6 +474,24 @@ function row(i,pos,cls,tag,key){
   const inner=cs.map(c=>`<div class="cd${frame(c)}"><span class="num">${esc(c)}</span><span class="nm">${esc(nameOf(c))}</span></div>`).join('');
   const pu=(key&&db.marks[key]===pos)?' pu':'';
   return `<div class="cr multi ${cls||''}${pu}" ${attr}><span class="ix">${i+1}</span><div class="cs">${inner}</div>${tg}</div>`;
+}
+// 未入力の位置（続いている分を1行にまとめる）
+function gapRow(a,b){
+  const lbl=a===b?`${a+1}枚目`:`${a+1}〜${b+1}枚目`;
+  return `<div class="cr gap"><span class="ix">…</span><span class="nm">未入力（${lbl}）</span></div>`;
+}
+// from〜to の位置を並べる（cf(x)→{cls,tag} で見た目を指定）
+function listRows(p,from,to,K,cf){
+  let r='';
+  for(let x=from;x<to;x++){
+    if(p.nums[x]===''){
+      let y=x;while(y+1<to&&p.nums[y+1]==='')y++;
+      r+=gapRow(x,y);x=y;continue;
+    }
+    const o=cf?cf(x):{};
+    r+=row(x,p.nums[x],o.cls||'',o.tag||'',K(x));
+  }
+  return r;
 }
 
 function findPos(nums,t){
@@ -417,20 +520,22 @@ function normalBody(s,t,sc){
   s.pats.forEach((p,pi)=>{
     const K=x=>s.id+':'+pi+':'+x;
     if(!t.length){
-      h+=`<div class="pat">${patHead(s,p)}<div class="lst">${p.nums.map((n,i)=>row(i,n,'','',K(i))).join('')||'<div class="dots">カードなし</div>'}</div></div>`;
+      h+=`<div class="pat">${patHead(s,p)}<div class="lst">${listRows(p,0,p.nums.length,K,null)||'<div class="dots">カードなし</div>'}</div></div>`;
       return;
     }
     findPos(p.nums,t).forEach(i=>{
       hits++;
-      const k=t.length,end=i+k,from=i,to=p.nums.length;
+      const k=t.length,end=i+k;
+      const cf=x=>x<end?{cls:'hit'}:(x===end?{cls:'nx',tag:'次'}:{});
       let r='';
-      if(from>0)r+='<div class="dots">⋮</div>';
-      for(let x=from;x<to;x++){
-        r+=row(x,p.nums[x],x<end?'hit':(x===end?'nx':''),x===end?'次':'',K(x));
-      }
+      if(i>0)r+='<div class="dots">⋮</div>';
+      r+=listRows(p,i,p.nums.length,K,cf);
       const nx=p.nums[end];
       const prev=live?p.nums[end-1]:'';
-      const btns=nx?nx.split('|').map(c=>`<button class="btn sm" style="margin:6px 6px 0 0" data-p="${esc(prev)}" data-n="${esc(c)}" onclick="addNext('${esc(sc)}',this.dataset.p,this.dataset.n)">次が出た：${esc(c)} を追加</button>`).join(''):'<div class="info">この配列はここで終わりです</div>';
+      let btns;
+      if(nx===undefined)btns='<div class="info">この配列はここで終わりです</div>';
+      else if(nx==='')btns='<div class="info">次の位置は未入力です</div>';
+      else btns=nx.split('|').map(c=>`<button class="btn sm" style="margin:6px 6px 0 0" data-p="${esc(prev)}" data-n="${esc(c)}" onclick="addNext('${esc(sc)}',this.dataset.p,this.dataset.n)">次が出た：${esc(c)} を追加</button>`).join('');
       h+=`<div class="pat">${patHead(s,p,end+'枚目まで一致')}<div class="lst">${r}</div>${btns}</div>`;
     });
   });
@@ -453,12 +558,19 @@ function refreshSeq(sid){
   el.innerHTML=seqBody(s).h;
 }
 
-// ---- 配列番号ボタン ----
-function seqNo(s,si){const m=String(s.title||'').match(/\d+/);return m?m[0]:String(si+1)}
+// ---- グループ・配列番号ボタン ----
+function seqNo(s){const m=String(s.title||'').match(/\d+/);return m?m[0]:String(idxInGroup(s))}
+function renderGrpBtns(){
+  const b=$('grpBtns'),gs=allGroups();
+  if(selGroup!==null&&!gs.includes(selGroup)){selGroup=null;selSeq=[]}
+  if(!gs.length){b.innerHTML='<span class="info">配列を登録するとグループが出ます</span>';return}
+  b.innerHTML=`<button class="fb${selGroup===null?' on':''}" onclick="setGroup(null)">すべて</button>`+gs.map(g=>`<button class="fb${selGroup===g?' on':''}" data-g="${esc(g)}" onclick="setGroup(this.dataset.g)">${esc(grpLabel(g))}</button>`).join('');
+}
+function setGroup(g){selGroup=g;selSeq=[];renderSeq()}
 function renderSeqBtns(){
-  const b=$('seqBtns');
-  if(!db.seqs.length){b.innerHTML='<span class="info">配列を登録するとボタンが出ます</span>';return}
-  b.innerHTML=`<button class="fb${selSeq.length?'':' on'}" onclick="selAll()">すべて</button>`+db.seqs.map((s,si)=>`<button class="fb${selSeq.includes(s.id)?' on':''}" data-i="${esc(s.id)}" onclick="togSeq(this.dataset.i)">${esc(seqNo(s,si))}</button>`).join('');
+  const b=$('seqBtns'),vs=db.seqs.filter(visible);
+  if(!vs.length){b.innerHTML='<span class="info">配列を登録するとボタンが出ます</span>';return}
+  b.innerHTML=`<button class="fb${selSeq.length?'':' on'}" onclick="selAll()">すべて</button>`+vs.map(s=>`<button class="fb${selSeq.includes(s.id)?' on':''}" data-i="${esc(s.id)}" onclick="togSeq(this.dataset.i)">${esc(seqNo(s))}</button>`).join('');
 }
 function selAll(){selSeq=[];renderSeq()}
 function togSeq(id){
@@ -468,20 +580,20 @@ function togSeq(id){
 }
 
 function renderSeq(){
-  renderSeqBtns();fillQ('g');
+  renderGrpBtns();renderSeqBtns();fillQ('g');
   const gt=qSteps(gQ),live=gt.length>0&&gt[gt.length-1].live;
   const box=$('seqList');
   let h='',hits=0;const ids=[];
-  db.seqs.forEach((s,si)=>{
+  db.seqs.forEach(s=>{
+    if(!visible(s))return;
     if(selSeq.length&&!selSeq.includes(s.id))return;
     const r=seqBody(s);
     if(!r.h)return;
     hits+=r.hits;ids.push(s.id);
-    const title=s.title||('配列'+(si+1));
     const act=qSteps(getQ(s.id)).length>0;
-    h+=`<div class="box"><div class="row" style="justify-content:space-between;align-items:flex-start"><div style="min-width:0"><div class="seq-t">${esc(title)}</div>${s.memo?`<div class="seq-m">${esc(s.memo)}</div>`:''}</div><span style="white-space:nowrap"><button class="btn sm" onclick="openSeq('${esc(s.id)}')">編集</button> <button class="btn sm r" onclick="delSeq('${esc(s.id)}')">削除</button></span></div><details class="isd"${(inOpen[s.id]||act)?' open':''} ontoggle="inOpen['${esc(s.id)}']=this.open"><summary>この配列の中を検索</summary>${qUI(s.id)}</details><div id="sb_${esc(s.id)}">${r.h}</div></div>`;
+    h+=`<div class="box"><div class="row" style="justify-content:space-between;align-items:flex-start"><div style="min-width:0"><div class="seq-t">${esc(dispTitle(s))}</div>${s.memo?`<div class="seq-m">${esc(s.memo)}</div>`:''}</div><span style="white-space:nowrap"><button class="btn sm" onclick="openSeq('${esc(s.id)}')">編集</button> <button class="btn sm r" onclick="delSeq('${esc(s.id)}')">削除</button></span></div><details class="isd"${(inOpen[s.id]||act)?' open':''} ontoggle="inOpen['${esc(s.id)}']=this.open"><summary>この配列の中を検索</summary>${qUI(s.id)}</details><div id="sb_${esc(s.id)}">${r.h}</div></div>`;
   });
-  box.innerHTML=h||((gt.length||selSeq.length)?'<div class="info" style="text-align:center;margin-top:16px">一致する配列はありません</div>':'<div class="info" style="text-align:center;margin-top:16px">配列が未登録です</div>');
+  box.innerHTML=h||((gt.length||selSeq.length||selGroup!==null)?'<div class="info" style="text-align:center;margin-top:16px">一致する配列はありません</div>':'<div class="info" style="text-align:center;margin-top:16px">配列が未登録です</div>');
   ids.forEach(fillQ);
   $('qinfo').textContent=gt.length?`条件 ${gt.length}枚${live?'（最後は入力中）':''} → 一致 ${hits}件`:INFO;
 }
@@ -506,10 +618,18 @@ function toggleMark(key,n){
   save();renderSeq();
 }
 
-// ---- カード ----
+// ---- カード（シリーズで切り替え） ----
+function renderCardSer(){
+  const set={};db.cards.forEach(c=>{const s=parse(c.n).series;if(s)set[s]=1});
+  const ser=Object.keys(set).sort((a,b)=>a.localeCompare(b,'ja',{numeric:true}));
+  if(cardSer&&!ser.includes(cardSer))cardSer='';
+  $('cardSer').innerHTML=`<button class="fb${cardSer?'':' on'}" onclick="setCardSer('')">すべて</button>`+ser.map(s=>`<button class="fb${cardSer===s?' on':''}" data-s="${esc(s)}" onclick="setCardSer(this.dataset.s)">${esc(s)}</button>`).join('');
+}
+function setCardSer(s){cardSer=s;renderCards()}
 function renderCards(){
+  renderCardSer();
   const q=norm($('cq').value);
-  const l=db.cards.filter(c=>!q||norm(c.n).includes(q)||norm(c.name).includes(q));
+  const l=db.cards.filter(c=>(!cardSer||parse(c.n).series===cardSer)&&(!q||norm(c.n).includes(q)||norm(c.name).includes(q)));
   $('cardList').innerHTML=l.map(c=>`<div class="cr${frame(c.n)}"><span class="num">${esc(c.n)}</span><span class="nm">${esc(c.name)||'（名前なし）'}</span><button class="btn sm" onclick="openCard('${esc(c.n)}')">編集</button><button class="btn sm r" onclick="delCard('${esc(c.n)}')">削除</button></div>`).join('')||'<div class="dots" style="padding:14px">カードがありません</div>';
 }
 function openCard(n){
@@ -529,7 +649,7 @@ function saveCard(){
     if(!c){closeCard();return}
     if(nn!==old){
       if(db.cards.find(x=>x.n===nn)){toast('その番号は既に登録されています');return}
-      const rp=pos=>pos.split('|').map(x=>x===old?nn:x).join('|');
+      const rp=pos=>pos?pos.split('|').map(x=>x===old?nn:x).join('|'):pos;
       db.seqs.forEach(s=>s.pats.forEach(p=>{p.nums=p.nums.map(rp)}));
       Object.keys(db.marks).forEach(k=>{db.marks[k]=rp(db.marks[k])});
       [gQ].concat(Object.values(inQ)).forEach(q=>q.steps.forEach(s=>{if(s.exact===old)s.exact=nn}));
@@ -555,26 +675,38 @@ function bulkAdd(){
 }
 
 // ---- 配列編集 ----
+function drawGrpPick(){
+  const set={E1:1,E2:1};allGroups().forEach(g=>{if(g)set[g]=1});
+  $('grpPick').innerHTML=Object.keys(set).sort((a,b)=>a.localeCompare(b,'ja',{numeric:true})).map(g=>`<button class="fb${norm($('sgroup').value)===norm(g)?' on':''}" data-g="${esc(g)}" onclick="pickGroup(this.dataset.g)">${esc(g)}</button>`).join('');
+}
+function pickGroup(g){$('sgroup').value=g;drawGrpPick()}
 function openSeq(sid){
   const s=sid&&db.seqs.find(x=>x.id===sid);
   $('sid').value=s?s.id:'';
+  $('sgroup').value=s?grpOf(s):(selGroup||'');
   $('stitle').value=s?(s.title||''):'';
   $('smemo').value=s?s.memo:'';
-  editPats=s?s.pats.map(p=>({name:p.name,txt:p.nums.map(x=>x.replace(/\|/g,'/')).join(' '),total:totalOf(p)})):[{name:'1通り目',txt:'',total:100}];
-  drawPats();$('sm').style.display='flex';
+  editPats=s?s.pats.map(p=>{const sr=serial(p.nums);return{name:p.name,txt:sr.txt,start:sr.start,total:totalOf(p)}}):[{name:'1通り目',txt:'',start:1,total:100}];
+  drawPats();drawGrpPick();$('sm').style.display='flex';
 }
+$('sgroup').addEventListener('input',drawGrpPick);
 function closeSeq(){$('sm').style.display='none'}
 function drawPats(){
-  $('pats').innerHTML=editPats.map((p,i)=>`<div class="box" style="margin-top:8px"><div class="row" style="margin-bottom:6px"><input value="${esc(p.name)}" oninput="editPats[${i}].name=this.value"><button class="btn sm r" onclick="editPats.splice(${i},1);drawPats()">削除</button></div><div class="row" style="margin-bottom:6px"><span style="font-size:12px;color:var(--sub);white-space:nowrap">総枚数</span><input type="number" inputmode="numeric" min="1" max="9999" value="${esc(p.total)}" oninput="editPats[${i}].total=this.value" style="width:90px"><span style="font-size:12px;color:var(--sub)">枚（100/100枚の分母）</span></div><textarea rows="4" placeholder="E1-01 E1-02/E1-03 E1-04PR ..." oninput="editPats[${i}].txt=this.value">${esc(p.txt)}</textarea></div>`).join('');
+  $('pats').innerHTML=editPats.map((p,i)=>`<div class="box" style="margin-top:8px"><div class="row" style="margin-bottom:6px"><input value="${esc(p.name)}" oninput="editPats[${i}].name=this.value"><button class="btn sm r" onclick="editPats.splice(${i},1);drawPats()">削除</button></div><div class="row" style="margin-bottom:6px"><span style="font-size:12px;color:var(--sub);white-space:nowrap">開始位置</span><input type="number" inputmode="numeric" min="1" max="9999" value="${esc(p.start)}" oninput="editPats[${i}].start=this.value" style="width:80px"><span style="font-size:12px;color:var(--sub)">枚目から　総枚数</span><input type="number" inputmode="numeric" min="1" max="9999" value="${esc(p.total)}" oninput="editPats[${i}].total=this.value" style="width:80px"><span style="font-size:12px;color:var(--sub)">枚</span></div><textarea rows="4" placeholder="E1-80 E1-81 …　離れた範囲は @13 E1-13 E1-14 @80 E1-80 のように" oninput="editPats[${i}].txt=this.value">${esc(p.txt)}</textarea></div>`).join('');
 }
-function addPat(){editPats.push({name:(editPats.length+1)+'通り目',txt:'',total:100});drawPats()}
+function addPat(){editPats.push({name:(editPats.length+1)+'通り目',txt:'',start:1,total:100});drawPats()}
 function saveSeq(){
-  const pats=editPats.map(p=>({name:p.name.trim()||'無題',nums:posToks(p.txt),total:Math.min(9999,Math.max(1,parseInt(p.total,10)||100))}));
-  pats.forEach(p=>p.nums.forEach(pos=>pos.split('|').forEach(n=>{if(!db.cards.find(c=>c.n===n))db.cards.push({n,name:''})})));
+  const pats=editPats.map(p=>({name:p.name.trim()||'無題',nums:parseCards(p.txt,p.start),total:Math.min(9999,Math.max(1,parseInt(p.total,10)||100))}));
+  pats.forEach(p=>p.nums.forEach(pos=>{if(pos)pos.split('|').forEach(n=>{if(!db.cards.find(c=>c.n===n))db.cards.push({n,name:''})})}));
   const sid=$('sid').value||'s'+Date.now();
-  const d={id:sid,title:$('stitle').value.trim(),memo:$('smemo').value.trim(),pats};
+  const d={id:sid,group:$('sgroup').value.trim(),title:$('stitle').value.trim(),memo:$('smemo').value.trim(),pats};
   const i=db.seqs.findIndex(s=>s.id===sid);
   if(i>=0)db.seqs[i]=d;else db.seqs.push(d);
+  Object.keys(db.marks).forEach(k=>{
+    if(k.indexOf(sid+':')!==0)return;
+    const a=k.split(':'),p=pats[+a[1]];
+    if(!p||p.nums[+a[2]]!==db.marks[k])delete db.marks[k];
+  });
   save();closeSeq();renderSeq();
 }
 function delSeq(sid){ask('この配列を削除しますか？',()=>{
